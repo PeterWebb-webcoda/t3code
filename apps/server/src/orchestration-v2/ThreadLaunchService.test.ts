@@ -1320,6 +1320,42 @@ function scheduledTaskInput(id: string, targetProjectId: ProjectId) {
   };
 }
 
+it.effect("saves and clears a coordinator team on the thread and its shell", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const coordinatorTeam = {
+      workers: [
+        {
+          role: "review" as const,
+          providerInstanceId: modelSelection.instanceId,
+          model: modelSelection.model,
+        },
+      ],
+    };
+    const launched = yield* launches.launch({
+      ...launchInput({ command: "launch:team", thread: "thread:team" }),
+      coordinatorTeam,
+    });
+    assert.deepEqual(launched.projection.thread.coordinatorTeam, coordinatorTeam);
+    assert.deepEqual(
+      (yield* threads.getThreadShell(launched.threadId))?.coordinatorTeam,
+      coordinatorTeam,
+    );
+    yield* threads.dispatch({
+      type: "thread.metadata.update",
+      threadId: launched.threadId,
+      commandId: CommandId.make("clear:team"),
+      coordinatorTeam: { workers: [] },
+    });
+    assert.deepEqual(
+      (yield* threads.getThreadProjection(launched.threadId)).thread.coordinatorTeam,
+      { workers: [] },
+    );
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("records the checkout's branch on a root launch that names none", () => {
   const harness = makeHarness({
     git: { currentBranch: () => Effect.succeed("fix/checkout-total") },

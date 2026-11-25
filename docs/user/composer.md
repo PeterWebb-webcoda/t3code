@@ -449,3 +449,9 @@ including filenames or folders containing `#` or `?`.
 
 On mobile, select a PDF attachment or link to open it. iOS uses the native viewer;
 Android opens a compatible installed file viewer.
+
+## Assign a coordinator team
+
+In the web or desktop app, choose the coordinator with the composer's model picker. Open **Team** in the thread header and assign a provider and model to each worker role you need. Select **Save team**, then send your brief. You can set up a team before the first message or edit it during a conversation.
+
+When the coordinator delegates with an assigned role, T3 launches the child on that role's provider and model. Open the child thread to inspect its work. Changes to the team apply to subsequent delegations. Set every role to **Unassigned** and save to restore ordinary delegation. Worker providers must be available on the coordinator's server and enabled for the project.

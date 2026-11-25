@@ -2621,100 +2621,123 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
   );
 
-  it.effect("delegates to a model only the parent project's folder config advertises", () =>
-    Effect.gen(function* () {
-      const opencodeInstanceId = ProviderInstanceId.make("opencode");
-      const workspaceRoot = "/work/uni";
-      const model = "uni/medium-local";
-      const machineModels = [
-        { slug: "opencode/big-pickle", name: "Big Pickle", isCustom: false, capabilities: null },
-      ];
-      const opencode: ServerProvider = {
-        ...providerSnapshot({
-          instanceId: opencodeInstanceId,
-          driver: ProviderDriverKind.make("opencode"),
-        }),
-        models: machineModels,
-        workspaceSnapshots: [
-          {
-            cwd: workspaceRoot,
-            checkedAt: "2026-09-13T00:00:00.000Z",
-            slashCommands: [],
-            skills: [],
-            models: [
-              ...machineModels,
-              { slug: model, name: "Medium Local", isCustom: false, capabilities: null },
-            ],
-          },
-        ],
-      };
-      const commands: Array<unknown> = [];
-      const task = {
-        id: taskId,
-        threadId: parentThreadId,
-        origin: "app_owned",
-        childThreadId,
-        providerInstanceId: opencodeInstanceId,
-        model,
-        status: "running",
-        result: null,
-      };
-      const dependencies = Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          hasReceipt: () => Effect.succeed(false),
-          getThreadRecords: (threadId) =>
-            Effect.succeed(
-              threadId === parentThreadId
-                ? parentProjection(commands.length > 0 ? [task] : [])
-                : childProjection,
-            ),
-          dispatch: (command) =>
-            Effect.sync(() => {
-              commands.push(command);
-              return {
-                sequence: 1,
-                storedEvents: [{ event: { type: "subagent.updated", payload: task } }],
-              } as never;
-            }),
-        }),
-        ServerSettings.layerTest(),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.succeed([opencode]),
-          refreshInstance: () => Effect.succeed([opencode]),
-          refreshWorkspaceSnapshot: () => Effect.succeed([opencode]),
-        }),
-        adapterRegistryLayer([opencodeInstanceId]),
-        Layer.mock(ProjectService.ProjectService)({
-          getById: () => Effect.succeedSome({ id: projectId, workspaceRoot } as never),
-        }),
-        Layer.mock(SecretRequests.SecretRequests)({}),
-        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-      );
-      yield* Effect.gen(function* () {
-        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const capabilities = yield* service.capabilities(scope, { search: "local" });
-        assert.deepEqual(
-          capabilities.providers
-            .find((provider) => provider.providerInstanceId === opencodeInstanceId)
-            ?.models.map((listed) => listed.id),
-          [model],
-        );
-        const result = yield* service.delegateTask(scope, {
-          task: "Review the change.",
-          target: { providerInstanceId: opencodeInstanceId, model },
-          mode: "async",
-          clientRequestId: "folder-scoped-model",
-        });
-        assert.equal(result.model, model);
-        assert.deepEqual((commands[0] as { modelSelection: unknown }).modelSelection, {
-          instanceId: opencodeInstanceId,
+  it.effect.each(["explicit target", "team role"] as const)(
+    "delegates to a workspace model by %s",
+    (routing) =>
+      Effect.gen(function* () {
+        const opencodeInstanceId = ProviderInstanceId.make("opencode");
+        const workspaceRoot = "/work/uni";
+        const model = "uni/medium-local";
+        const machineModels = [
+          { slug: "opencode/big-pickle", name: "Big Pickle", isCustom: false, capabilities: null },
+        ];
+        const opencode: ServerProvider = {
+          ...providerSnapshot({
+            instanceId: opencodeInstanceId,
+            driver: ProviderDriverKind.make("opencode"),
+          }),
+          models: machineModels,
+          workspaceSnapshots: [
+            {
+              cwd: workspaceRoot,
+              checkedAt: "2026-09-13T00:00:00.000Z",
+              slashCommands: [],
+              skills: [],
+              models: [
+                ...machineModels,
+                { slug: model, name: "Medium Local", isCustom: false, capabilities: null },
+              ],
+            },
+          ],
+        };
+        const commands: Array<unknown> = [];
+        const task = {
+          id: taskId,
+          threadId: parentThreadId,
+          origin: "app_owned",
+          childThreadId,
+          providerInstanceId: opencodeInstanceId,
           model,
-        });
-      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
-    }),
+          status: "running",
+          result: null,
+        };
+        const parent = parentProjection([]);
+        const team = {
+          workers: [{ role: "review" as const, providerInstanceId: opencodeInstanceId, model }],
+        };
+        const dependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                threadId === parentThreadId
+                  ? {
+                      ...parent,
+                      thread: {
+                        ...parent.thread,
+                        ...(routing === "team role" && { coordinatorTeam: team }),
+                      },
+                      subagents: parentProjection(commands.length > 0 ? [task] : []).subagents,
+                    }
+                  : childProjection,
+              ),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                commands.push(command);
+                return {
+                  sequence: 1,
+                  storedEvents: [{ event: { type: "subagent.updated", payload: task } }],
+                } as never;
+              }),
+          }),
+          ServerSettings.layerTest(),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([opencode]),
+            refreshInstance: () => Effect.succeed([opencode]),
+            refreshWorkspaceSnapshot: () => Effect.succeed([opencode]),
+          }),
+          adapterRegistryLayer([opencodeInstanceId]),
+          Layer.mock(ProjectService.ProjectService)({
+            getById: () => Effect.succeedSome({ id: projectId, workspaceRoot } as never),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const capabilities = yield* service.capabilities(scope, { search: "local" });
+          assert.deepEqual(
+            capabilities.providers
+              .find((provider) => provider.providerInstanceId === opencodeInstanceId)
+              ?.models.map((listed) => listed.id),
+            [model],
+          );
+          if (routing === "team role") {
+            assert.deepEqual(capabilities.coordinatorTeam, team);
+            const refused = yield* service
+              .delegateTask(scope, { role: "implementation", task: "Write code" })
+              .pipe(Effect.flip);
+            assert.equal(refused.code, "invalid_request");
+            assert.deepEqual(commands, []);
+          }
+          const result = yield* service.delegateTask(scope, {
+            task: "Review the change.",
+            ...(routing === "explicit target"
+              ? { target: { providerInstanceId: opencodeInstanceId, model } }
+              : { role: "review" as const }),
+            mode: "async",
+            clientRequestId: "folder-scoped-model",
+          });
+          assert.equal(result.model, model);
+          assert.deepEqual((commands[0] as { modelSelection: unknown }).modelSelection, {
+            instanceId: opencodeInstanceId,
+            model,
+          });
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+      }),
   );
 
   it.effect("gives a worktree child in a project whose folder holds several repositories", () =>

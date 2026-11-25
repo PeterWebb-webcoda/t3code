@@ -2888,6 +2888,25 @@ describe("composerDraftStore checkout pull request", () => {
     expect(toLink()).toBeNull();
   });
 
+  it("retains a draft team across navigation and clears machine-specific assignments on a project move", () => {
+    draftOnMain();
+    const coordinatorTeam = {
+      workers: [
+        {
+          role: "review" as const,
+          providerInstanceId: CLAUDE_AGENT_INSTANCE,
+          model: "review-model",
+        },
+      ],
+    };
+    store().setDraftThreadContext(draftId, { coordinatorTeam });
+    store().setDraftThreadContext(draftId, { branch: "topic" });
+    const saved = partializeComposerDraftStoreState(store());
+    expect(saved.draftThreadsByThreadKey[draftId]?.coordinatorTeam).toEqual(coordinatorTeam);
+    store().setDraftThreadContext(draftId, { projectRef: otherProjectRef });
+    expect(store().getDraftSession(draftId)?.coordinatorTeam).toBeUndefined();
+  });
+
   it("is dropped when cleared or when the draft moves to another project", () => {
     store().setProjectDraftThreadId(projectRef, draftId, {
       threadId,

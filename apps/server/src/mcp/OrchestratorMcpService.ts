@@ -2836,6 +2836,7 @@ const make = Effect.gen(function* () {
       const inherited = parent?.thread.modelSelection;
       const searchTerms = input.search?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       return {
+        ...(parent?.thread.coordinatorTeam && { coordinatorTeam: parent.thread.coordinatorTeam }),
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
         inheritedModel: inherited?.model ?? null,
@@ -2911,13 +2912,41 @@ const make = Effect.gen(function* () {
       };
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
+      const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
       const environmentId =
         input.target === undefined
           ? undefined
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
+      const workers = parent.thread.coordinatorTeam?.workers;
+      if (workers?.length) {
+        const worker = workers.find((member) => member.role === input.role);
+        if (!worker || environmentId !== undefined) {
+          return yield* failure(
+            "invalid_request",
+            `Choose a local team role: ${workers.map((member) => member.role).join(", ")}.`,
+          );
+        }
+        if (
+          (input.target?.providerInstanceId !== undefined &&
+            input.target.providerInstanceId !== worker.providerInstanceId) ||
+          (input.target?.model !== undefined && input.target.model !== worker.model) ||
+          input.target?.driverKind !== undefined
+        ) {
+          return yield* failure(
+            "invalid_request",
+            "This role has an assigned provider and model. Send only the role.",
+          );
+        }
+        input = {
+          ...input,
+          target: {
+            ...input.target,
+            providerInstanceId: worker.providerInstanceId,
+            model: worker.model,
+          },
+        };
+      }
       if (input.target !== undefined && environmentId !== undefined) {
-        yield* requireCapability(callerScope);
-        const scope = yield* requireThreadScope(callerScope, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {
           ...input,
@@ -2927,7 +2956,6 @@ const make = Effect.gen(function* () {
           ? awaitTask(scope, taskId, taskId, input.timeoutMs)
           : readTask(scope, taskId, false, true);
       }
-      const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
       if (
         input.target?.projectId !== undefined &&
         input.target.projectId !== parent.thread.projectId

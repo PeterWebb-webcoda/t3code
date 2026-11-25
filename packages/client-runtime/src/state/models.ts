@@ -153,6 +153,7 @@ function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolea
 }
 
 export interface EnvironmentThreadShell {
+  readonly coordinatorTeam?: OrchestrationV2ThreadShell["coordinatorTeam"];
   readonly environmentId: EnvironmentId;
   readonly id: ThreadId;
   readonly projectId: ProjectId;
@@ -309,6 +310,7 @@ export function presentThreadShell(
         ? formatSubagentDisplayTitle(thread.title)
         : thread.title,
     providerInstanceId: thread.providerInstanceId,
+    ...(thread.coordinatorTeam && { coordinatorTeam: thread.coordinatorTeam }),
     modelSelection: thread.modelSelection,
     runtimeMode: thread.runtimeMode,
     interactionMode: thread.interactionMode,

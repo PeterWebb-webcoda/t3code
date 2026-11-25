@@ -207,10 +207,11 @@ const layerUnusedScheduledTaskStub = Layer.succeed(
 describe("orchestrator MCP toolkit", () => {
   it.live.each([
     { label: "distinct", result: queuedFollowupResult, latestSummary: queuedFollowupResult },
+    { label: "assigned team", result: queuedFollowupResult, latestSummary: queuedFollowupResult },
     { label: "identical", result: delegatedResult, latestSummary: null },
     { label: "emoji", result: "😀", latestSummary: "😀" },
     { label: "long", result: longFollowupResult, latestSummary: longFollowupResult },
-  ])("reports $label child results", ({ result, latestSummary }) =>
+  ])("reports $label child results", ({ label, result, latestSummary }) =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("delegated-task-status");
       const rawTranscript = yield* readDelegatedTaskStatusTranscript(result);
@@ -361,13 +362,30 @@ describe("orchestrator MCP toolkit", () => {
               Effect.provideService(McpSchema.McpServerClient, client),
             );
 
+        const assignedTeam = label === "assigned team";
+        if (assignedTeam) {
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("command:mcp-replay-parent:team"),
+            threadId: parentThreadId,
+            coordinatorTeam: {
+              workers: [
+                { role: "general", providerInstanceId: codexInstanceId, model: codexModel },
+              ],
+            },
+          });
+        }
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
         const delegatedCall = yield* invoke("delegate_task", {
           task: delegatedPrompt,
-          target: {
-            providerInstanceId: codexInstanceId,
-            model: codexModel,
-          },
+          ...(assignedTeam
+            ? { role: "general" }
+            : {
+                target: {
+                  providerInstanceId: codexInstanceId,
+                  model: codexModel,
+                },
+              }),
           mode: "async",
           clientRequestId: "delegate-codex-replay-1",
         });
@@ -417,6 +435,7 @@ describe("orchestrator MCP toolkit", () => {
         const delegatedChild = yield* orchestrator.getThreadProjection(
           localChild(delegated.childThreadId),
         );
+        expect(delegatedChild.thread.coordinatorTeam).toBeUndefined();
         expect(delegatedChild.thread.lineage.relationshipToParent).toBe("subagent");
         expect(isProviderNativeSubagentThread(delegatedChild.thread)).toBe(false);
         const followupStartSequence = yield* orchestrator.getThreadEventSequence(

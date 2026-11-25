@@ -1094,10 +1094,22 @@ export const layer: Layer.Layer<
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
-      const userText =
+      const workers = projection.thread.coordinatorTeam?.workers;
+      const teamNote =
+        workers?.length && !slashCommand && !isProviderCommand(providerMessage)
+          ? "\n\nYou coordinate this team. Delegate using delegate_task with the assigned role. For revisions, message the same child thread. Assigned workers: " +
+            workers
+              .map(
+                ({ role, providerInstanceId, model }) =>
+                  `${role} = ${providerInstanceId} / ${model}`,
+              )
+              .join("; ")
+          : "";
+      const baseUserText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
           ? messageText
           : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
+      const userText = baseUserText + teamNote;
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,

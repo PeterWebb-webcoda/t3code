@@ -44,7 +44,7 @@ export * from "./guestShare.ts";
 export * from "./guestStream.ts";
 export * from "./applicationEvent.ts";
 export * from "./orchestratorMcp.ts";
-export { CoordinatorTeam } from "./coordinatorTeam.ts";
+export { CoordinatorTeam, UsageFallback } from "./coordinatorTeam.ts";
 export * from "./peerLink.ts";
 export * from "./threadMetadataMcp.ts";
 export * from "./threadPullRequest.ts";

@@ -2425,7 +2425,9 @@ export function partializeComposerDraftStoreState(
       .filter(
         ([threadKey, draftThread]) =>
           mappedDraftKeys.has(threadKey) ||
-          Boolean(draftThread.coordinatorTeam?.workers.length) ||
+          Boolean(
+            draftThread.coordinatorTeam?.workers.length || draftThread.coordinatorTeam?.fallback,
+          ) ||
           isDraftThreadPromoting(draftThread) ||
           composerDraftHasUserContent(state.draftsByThreadKey[threadKey]) ||
           draftThreadHasOpenPreview(draftThread),
@@ -3038,6 +3040,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               ) &&
               !isDraftThreadPromoting(previousDraftThread) &&
               !previousDraftThread?.coordinatorTeam?.workers.length &&
+              !previousDraftThread?.coordinatorTeam?.fallback &&
               !composerDraftHasUserContent(
                 state.draftsByThreadKey[previousThreadKeyForLogicalProject],
               ) &&

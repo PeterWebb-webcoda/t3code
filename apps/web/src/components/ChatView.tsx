@@ -3608,6 +3608,9 @@ export default function ChatView(props: ChatViewProps) {
               <CoordinatorTeamPicker
                 key={routeThreadKey}
                 team={selectedTeam}
+                coordinatorInstanceId={
+                  activeProviderInstanceId ?? activeThread.modelSelection.instanceId
+                }
                 coordinator={[
                   selectedProviderEntry?.displayName ?? activeThread.modelSelection.instanceId,
                   activeUsageModel ?? activeThread.modelSelection.model,

@@ -191,6 +191,7 @@ export type ProjectionRecoveryKind =
   | "queued-runs"
   | "runtime"
   | "restart-continuations"
+  | "usage-fallbacks"
   | "subagent-results"
   | "delegated-completions"
   | "unread-steers";
@@ -5104,6 +5105,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
             AND json_valid(item.payload_json)
             AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
+            AND (json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id OR (
+              json_extract(t.payload_json, '$.workerFallback') IS NULL AND
+              json_extract(t.payload_json, '$.coordinatorTeam.fallback') IS NULL AND
+              json_extract(r.payload_json, '$.usageFallbackOfRunId') IS NULL))
             AND json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
             AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
             AND (
@@ -5239,6 +5244,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 WHERE CASE WHEN json_valid(payload_json)
                   THEN json_type(payload_json, '$.delegatedCompletion.delivery') = 'object'
                   ELSE 0 END
+              `;
+            case "usage-fallbacks":
+              return sql`
+                SELECT DISTINCT t.thread_id FROM orchestration_v2_projection_threads t
+                JOIN orchestration_v2_projection_turn_items failure ON failure.thread_id = t.thread_id
+                WHERE t.deleted_at IS NULL AND t.archived_at IS NULL
+                  AND failure.type = 'error' AND failure.status = 'failed'
+                  AND CASE WHEN json_valid(failure.payload_json) THEN
+                    json_extract(failure.payload_json, '$.failure.class') = 'usage_limit' ELSE 0 END
+                  AND COALESCE(json_extract(t.payload_json, '$.workerFallback.providerInstanceId'),
+                    json_extract(t.payload_json, '$.coordinatorTeam.fallback.providerInstanceId')) <> t.provider_instance_id
               `;
             case "subagent-results":
               return sql`

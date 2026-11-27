@@ -2931,8 +2931,8 @@ const make = Effect.gen(function* () {
           ? undefined
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
       const workers = parent.thread.coordinatorTeam?.workers;
+      const worker = workers?.find((member) => member.role === input.role);
       if (workers?.length) {
-        const worker = workers.find((member) => member.role === input.role);
         if (!worker || environmentId !== undefined) {
           return yield* failure(
             "invalid_request",
@@ -3086,6 +3086,7 @@ const make = Effect.gen(function* () {
               parentRunId: parentRun.id,
               parentNodeId,
               task: taskPrompt(input),
+              ...(worker?.fallback && { workerFallback: worker.fallback }),
               ...(input.title === undefined ? {} : { title: input.title }),
               modelSelection: target.modelSelection,
               runtimeMode,

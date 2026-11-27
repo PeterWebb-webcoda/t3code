@@ -181,3 +181,9 @@ On web and desktop, HTML and PDF files open rendered (HTML previews are sandboxe
 In the web or desktop app, choose the coordinator with the composer's model picker. Open **Team** in the thread header and assign a provider and model to each worker role you need. Select **Save team**, then send your brief. You can set up a team before the first message or edit it during a conversation.
 
 When the coordinator delegates with an assigned role, T3 launches the child on that role's provider and model. Open the child thread to inspect its work. Changes to the team apply to subsequent delegations. Set every role to **Unassigned** and save to restore ordinary delegation. Worker providers must be available on the coordinator's server and enabled for the project.
+
+### Continue on another provider at a usage limit
+
+Open **Team** and choose **Coordinator fallback** or a fallback under an assigned worker role. Choose a different enabled provider instance and its model. Worker fallback settings apply to newly delegated children.
+
+When T3 detects a usage-limit failure, the fallback continues in the same thread and checkout using the available conversation history. Existing child threads stay linked when the coordinator switches. The timeline records the switch. If the fallback also reaches a limit, the run stops and the thread shows the provider's error.

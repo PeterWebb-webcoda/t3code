@@ -66,6 +66,7 @@ export function makeSubagentChildThread(input: {
   const {
     delegatedFrom: _delegatedFrom,
     coordinatorTeam: _coordinatorTeam,
+    workerFallback: _workerFallback,
     ...inherited
   } = input.parentThread;
   return {

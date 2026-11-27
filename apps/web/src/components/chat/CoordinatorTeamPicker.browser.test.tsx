@@ -11,9 +11,19 @@ it("saves the selected worker instance and model independently of the coordinato
   await using _screen = await render(
     <CoordinatorTeamPicker
       team={undefined}
+      coordinatorInstanceId={ProviderInstanceId.make("coordinator")}
       coordinator="Coordinator model"
       save={save}
       providers={[
+        {
+          instanceId: ProviderInstanceId.make("backup"),
+          displayName: "Backup",
+          enabled: true,
+          isAvailable: true,
+          models: [
+            { slug: "backup-model", name: "Backup model", isCustom: false, capabilities: null },
+          ],
+        },
         {
           instanceId,
           displayName: "Worker runtime",
@@ -30,8 +40,23 @@ it("saves the selected worker instance and model independently of the coordinato
   await expect.element(page.getByText("Coordinator: Coordinator model")).toBeVisible();
   await page.getByRole("combobox", { name: "Review", exact: true }).click();
   await page.getByRole("option", { name: "Worker runtime / Worker model" }).click();
+  await page.getByRole("combobox", { name: "Fallback for Review" }).click();
+  await expect
+    .element(page.getByRole("option", { name: "Worker runtime / Worker model" }))
+    .not.toBeInTheDocument();
+  await page.getByRole("option", { name: "Backup / Backup model" }).click();
+  await page.getByRole("combobox", { name: "Coordinator fallback" }).click();
+  await page.getByRole("option", { name: "Worker runtime / Worker model" }).click();
   await page.getByRole("button", { name: "Save team" }).click();
   expect(save).toHaveBeenCalledWith({
-    workers: [{ role: "review", providerInstanceId: instanceId, model: "worker-model" }],
+    fallback: { providerInstanceId: instanceId, model: "worker-model" },
+    workers: [
+      {
+        role: "review",
+        providerInstanceId: instanceId,
+        model: "worker-model",
+        fallback: { providerInstanceId: "backup", model: "backup-model" },
+      },
+    ],
   });
 });

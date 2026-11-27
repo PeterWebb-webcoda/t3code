@@ -885,7 +885,8 @@ function mayStartSubagentFollowup(
   return (
     command.createdBy === "user" ||
     command.creationSource === "mcp" ||
-    command.usageLimitContinuationOfRunId !== undefined
+    command.usageLimitContinuationOfRunId !== undefined ||
+    command.usageFallbackOfRunId !== undefined
   );
 }
 
@@ -7330,6 +7331,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.idleCompaction === undefined
         ? {
             keepRunIds: [
+              command.usageFallbackOfRunId,
               command.manualContinuationOfRunId,
               command.restartContinuationOfRunId,
               command.usageLimitContinuationOfRunId,
@@ -7390,6 +7392,90 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (command.modelSelection ?? projection.thread.modelSelection).instanceId
     ) {
       projection = yield* getProjectionWithPendingEvents(command.threadId, events);
+    }
+    if (command.usageFallbackOfRunId !== undefined) {
+      const source = latestExecutedRun(projection.runs);
+      const target =
+        projection.thread.workerFallback ?? projection.thread.coordinatorTeam?.fallback;
+      const settings = yield* serverSettings.getSettings.pipe(mapDispatchError(command));
+      const now = yield* DateTime.now;
+      const thread = projection.thread;
+      const startedModes = projection.attempts.find(
+        (attempt) => attempt.id === source?.activeAttemptId,
+      )?.startedModes;
+      if (
+        !source ||
+        source.id !== command.usageFallbackOfRunId ||
+        source.status !== "failed" ||
+        source.usageFallbackOfRunId !== undefined ||
+        latestRootProviderFailure(source, projection.turnItems)?.class !== "usage_limit" ||
+        !target ||
+        command.modelSelection?.instanceId !== target.providerInstanceId ||
+        command.modelSelection.model !== target.model ||
+        source.providerInstanceId === target.providerInstanceId ||
+        thread.providerInstanceId !== source.providerInstanceId ||
+        thread.modelSelection.model !== source.modelSelection.model ||
+        thread.archivedAt !== null ||
+        thread.deletedAt !== null ||
+        thread.settledOverride === "settled" ||
+        (thread.snoozedUntil != null && DateTime.isGreaterThan(thread.snoozedUntil, now)) ||
+        thread.limitRecovery?.runId === source.id ||
+        projection.runtimeRequests.some((item) => item.status === "pending") ||
+        projection.runs.some(
+          (run) => isActiveRun(run) || (run.queueHeld === true && run.status === "queued"),
+        ) ||
+        (startedModes &&
+          (isRuntimeModeAbove(thread.runtimeMode, startedModes.runtimeMode) ||
+            thread.interactionMode !== startedModes.interactionMode)) ||
+        !resolveProjectProviderInstanceEnabled(
+          settings,
+          thread.projectId,
+          target.providerInstanceId,
+        ) ||
+        (yield* stopReachedRun(command, thread.id, source.id))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "This usage-limit fallback is no longer eligible.",
+        });
+      }
+      const policy = yield* runtimePolicy
+        .resolve({ thread, modelSelection: command.modelSelection })
+        .pipe(mapDispatchError(command));
+      if (policy.runtimeMode !== thread.runtimeMode) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The fallback provider does not support the current permission mode.",
+        });
+      }
+      if (thread.lineage.parentThreadId && thread.lineage.relationshipToParent === "subagent") {
+        const parent = yield* projectionStore
+          .getThreadRecords(thread.lineage.parentThreadId, ["subagents"], {
+            subagentIds: source.delegatedTaskId
+              ? [source.delegatedTaskId]
+              : thread.forkedFrom?.type === "node"
+                ? [thread.forkedFrom.nodeId]
+                : [],
+          })
+          .pipe(mapDispatchError(command));
+        const task = parent.subagents.find((item) => item.childThreadId === thread.id);
+        if (
+          parent.thread.deletedAt ||
+          parent.thread.archivedAt ||
+          parent.thread.settledOverride === "settled" ||
+          !task ||
+          task.cancelledRunId !== undefined ||
+          task.result !== null
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "The delegated task is no longer open.",
+          });
+        }
+      }
     }
     if (command.manualContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
@@ -7539,10 +7625,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     // A run the thread queues for itself continues the task of the run that sent it.
+    const previousTaskRun = command.usageFallbackOfRunId ?? command.restartContinuationOfRunId;
     const continuedTaskId = projection.runs.find((run) =>
-      command.restartContinuationOfRunId === undefined
+      previousTaskRun === undefined
         ? command.senderThreadId === command.threadId && isActiveRun(run)
-        : run.id === command.restartContinuationOfRunId,
+        : run.id === previousTaskRun,
     )?.delegatedTaskId;
 
     if (projection.thread.settledOverride !== null) {
@@ -7742,6 +7829,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A result is asked of one whole turn, so a send that declares one never joins a running turn.
     // A run that continues one cut short still owes that run's result.
     const continuedRunId =
+      command.usageFallbackOfRunId ??
       command.restartContinuationOfRunId ??
       command.usageLimitContinuationOfRunId ??
       command.manualContinuationOfRunId;
@@ -8348,6 +8436,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.restartContinuationOfRunId === undefined
           ? {}
           : { restartContinuationOfRunId: command.restartContinuationOfRunId }),
+        ...(command.usageFallbackOfRunId === undefined
+          ? {}
+          : { usageFallbackOfRunId: command.usageFallbackOfRunId }),
         ...(command.manualContinuationOfRunId === undefined
           ? {}
           : { manualContinuationOfRunId: command.manualContinuationOfRunId }),
@@ -8771,6 +8862,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.restartContinuationOfRunId === undefined
           ? {}
           : { restartContinuationOfRunId: command.restartContinuationOfRunId }),
+        ...(command.usageFallbackOfRunId === undefined
+          ? {}
+          : { usageFallbackOfRunId: command.usageFallbackOfRunId }),
         ...(command.manualContinuationOfRunId === undefined
           ? {}
           : { manualContinuationOfRunId: command.manualContinuationOfRunId }),
@@ -9597,6 +9691,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.restartContinuationOfRunId === undefined
         ? {}
         : { restartContinuationOfRunId: command.restartContinuationOfRunId }),
+      ...(command.usageFallbackOfRunId === undefined
+        ? {}
+        : { usageFallbackOfRunId: command.usageFallbackOfRunId }),
       ...(command.manualContinuationOfRunId === undefined
         ? {}
         : { manualContinuationOfRunId: command.manualContinuationOfRunId }),
@@ -10179,6 +10276,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ordinal: (yield* subagentCount(command.parentThreadId)) + 1,
       });
       const childThread: OrchestrationV2AppThread = {
+        ...(command.workerFallback && { workerFallback: command.workerFallback }),
         ...makeSubagentChildThread({
           parentThread: parentProjection.thread,
           childThreadId,
@@ -16655,6 +16753,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.type === "message.dispatch" &&
       command.restartContinuationOfRunId === undefined &&
+      command.usageFallbackOfRunId === undefined &&
       command.steerFollowUpOfRunId === undefined &&
       (command.dispatchMode.type === "start_immediately" ||
         command.dispatchMode.type === "queue_after_active" ||
@@ -17018,11 +17117,62 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
   });
+  const tryUsageFallback = Effect.fn("Orchestrator.tryUsageFallback")(
+    function* (threadId: ThreadId, run: OrchestrationV2Run) {
+      if (run.status !== "failed" || run.usageFallbackOfRunId !== undefined) return;
+      const thread = yield* projectionStore.getThread(threadId);
+      const target = thread.workerFallback ?? thread.coordinatorTeam?.fallback;
+      if (
+        !target ||
+        target.providerInstanceId === run.providerInstanceId ||
+        thread.providerInstanceId !== run.providerInstanceId
+      )
+        return;
+      const { turnItems, subagents } = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["turnItems", "subagents"],
+        { turnItemTypes: ["error"], turnItemRunIds: [run.id] },
+      );
+      if (latestRootProviderFailure(run, turnItems)?.class !== "usage_limit") return;
+      const children = subagents.filter(
+        (task) =>
+          task.origin === "app_owned" && task.childThreadId !== null && task.result === null,
+      );
+      const roster = children.map((task) => `${task.childThreadId} (${task.status})`).join(", ");
+      const identity = `usage-fallback:${run.id}`;
+      yield* awaitLatestRunCapture(threadId);
+      yield* dispatchWithReceipt({
+        type: "message.dispatch",
+        threadId,
+        commandId: CommandId.make(identity),
+        messageId: MessageId.make(identity),
+        usageFallbackOfRunId: run.id,
+        modelSelection: { instanceId: target.providerInstanceId, model: target.model },
+        createdBy: "agent",
+        creationSource: "server",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        text: `Usage limit reached on ${run.providerInstanceId} / ${run.modelSelection.model}. Continuing on the designated fallback ${target.providerInstanceId} / ${target.model}. Review the conversation and current workspace changes, then continue the original task from the last verified step. Check the outcome of any interrupted operation before repeating it.${roster ? " Existing child threads: " + roster + ". Continue coordinating those threads." : ""}`,
+      });
+    },
+    (effect, threadId, run) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Usage-limit fallback could not start", {
+            threadId,
+            runId: run.id,
+            cause,
+          }),
+        ),
+      ),
+  );
+
   const handleRunUpdate = Effect.fn("Orchestrator.handleRunUpdate")(
     function* (stored: OrchestrationV2StoredEvent) {
       if (stored.event.type !== "run.updated") return;
       const threadId = stored.event.threadId;
       const run = stored.event.payload;
+      if (run.status === "failed") yield* tryUsageFallback(threadId, run);
       // Take parent and child locks sequentially, never nested: delegation holds the parent
       // while writing child events, so nesting parent inside child would invert the order.
       // The keyed semaphores are neither reentrant nor deadlock-aware.
@@ -17222,6 +17372,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   const recoverDelegatedTasks = Effect.gen(function* () {
+    yield* projectionStore.getRecoveryThreadIds("usage-fallbacks").pipe(
+      Effect.flatMap((ids) =>
+        Effect.forEach(
+          ids,
+          (id) =>
+            Effect.gen(function* () {
+              const { runs } = yield* projectionStore.getThreadRecords(id, ["runs"], {
+                includeLatestExecutedRun: true,
+                latestRunLimit: 1,
+              });
+              const latest = latestExecutedRun(runs);
+              if (latest) yield* tryUsageFallback(id, latest);
+            }),
+          { concurrency: 4, discard: true },
+        ),
+      ),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to recover usage-limit fallbacks", { cause }),
+      ),
+    );
     yield* projectionStore.getRecoveryThreadIds("subagent-results").pipe(
       Effect.tap((threadIds) =>
         Effect.annotateCurrentSpan("recovery.subagentResultThreads", threadIds.length),

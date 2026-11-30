@@ -17953,6 +17953,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           { concurrency: 4, discard: true },
         ),
       ),
+      Effect.when(
+        serverSettings.getSettings.pipe(Effect.map((settings) => settings.coordinatorTeamsEnabled)),
+      ),
       Effect.catchCause((cause) =>
         Effect.logWarning("Failed to recover usage-limit fallbacks", { cause }),
       ),

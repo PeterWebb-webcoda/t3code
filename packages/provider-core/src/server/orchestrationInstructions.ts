@@ -7,7 +7,6 @@ export const t3CodeOrchestrationSections = (nativeSubagents = true): ReadonlyArr
 
 Ordinary coding tasks need no T3 tools.
 
-- If a coordinator team is assigned, delegate team roles through \`delegate_task\` and send revision requests to the same child with \`t3_thread_send\`. The ordinary subagent defaults below apply when there is no assigned team.
 - ${
     nativeSubagents
       ? `Subagents: use your native tool when the child uses your provider, a model it offers and no settings beyond yours (Claude \`Agent\`, \`run_in_background:false\`; Codex \`spawn_agent\`, then wait). Use \`delegate_task\` for another provider's model, user-asked settings, a separate checkout (\`isolation:"worktree"\`), or \`delegate_task\` by name. A native type on another provider's model counts too. Background agent: \`delegate_task\`, never a background \`Agent\`.`

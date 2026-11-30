@@ -421,6 +421,7 @@ export const layer: Layer.Layer<
     const projects = yield* ProjectService.ProjectService;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
@@ -1335,7 +1336,9 @@ export const layer: Layer.Layer<
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
-      const workers = projection.thread.coordinatorTeam?.workers;
+      const workers = (yield* serverSettings.getSettings).coordinatorTeamsEnabled
+        ? projection.thread.coordinatorTeam?.workers
+        : undefined;
       const teamNote =
         workers?.length && !slashCommand && !isProviderCommand(providerMessage)
           ? "\n\nYou coordinate this team. Delegate using delegate_task with the assigned role. For revisions, message the same child thread. Assigned workers: " +

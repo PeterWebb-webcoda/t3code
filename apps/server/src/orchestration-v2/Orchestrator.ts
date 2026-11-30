@@ -7471,6 +7471,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (attempt) => attempt.id === source?.activeAttemptId,
       )?.startedModes;
       if (
+        !settings.coordinatorTeamsEnabled ||
         !source ||
         source.id !== command.usageFallbackOfRunId ||
         source.status !== "failed" ||
@@ -17224,6 +17225,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const tryUsageFallback = Effect.fn("Orchestrator.tryUsageFallback")(
     function* (threadId: ThreadId, run: OrchestrationV2Run) {
       if (run.status !== "failed" || run.usageFallbackOfRunId !== undefined) return;
+      if (!(yield* serverSettings.getSettings).coordinatorTeamsEnabled) return;
       const thread = yield* projectionStore.getThread(threadId);
       const target = thread.workerFallback ?? thread.coordinatorTeam?.fallback;
       if (

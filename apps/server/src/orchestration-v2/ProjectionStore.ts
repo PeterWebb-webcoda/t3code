@@ -689,6 +689,8 @@ export interface ProjectionStoreV2Shape {
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
     readonly snooze: boolean;
+    /** Off, the default, a thread with a designated usage-limit fallback recovers like any other. */
+    readonly usageFallback?: boolean | undefined;
   }) => Effect.Effect<ReadonlyArray<ProjectionLimitRecoveryCandidate>, ProjectionStoreV2Error>;
   /** Epoch ms of the next armed reset or snooze end after `now`, when a waiting thread becomes a candidate. */
   readonly getLimitRecoveryWakeAt: (
@@ -5128,7 +5130,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
             AND json_valid(item.payload_json)
             AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
-            AND (json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id OR (
+            -- While a designated fallback is in use, such a thread waits for that instead of this.
+            AND (json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
+              OR NOT ${booleanInt(options.usageFallback === true)} OR (
               json_extract(t.payload_json, '$.workerFallback') IS NULL AND
               json_extract(t.payload_json, '$.coordinatorTeam.fallback') IS NULL AND
               json_extract(r.payload_json, '$.usageFallbackOfRunId') IS NULL))

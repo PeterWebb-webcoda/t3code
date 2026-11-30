@@ -665,6 +665,28 @@ it("opens the thread actions menu for an older settled thread the shell leaves o
     .toBeVisible();
 });
 
+it("shows no Team button in the thread header while the coordinator teams beta is off", async () => {
+  const thread = threadWithHistory("team-header", 1);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText("Answer 0 for team-header.")).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Team", exact: true }))
+    .not.toBeInTheDocument();
+});
+
 it("retains each thread's diff selection when returning from another thread or Settings", async () => {
   const a = threadWithHistory("diff-selection-a", 1);
   const b = threadWithHistory("diff-selection-b", 1);

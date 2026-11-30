@@ -45,6 +45,7 @@ export function LabsSettingsPanel() {
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <PromptSuggestionsRow />
+        <CoordinatorTeamsRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
@@ -310,6 +311,33 @@ function PromptSuggestionsRow() {
             updateSettings({ promptSuggestionsEnabled: Boolean(checked) })
           }
           aria-label={gt("Suggest next prompt")}
+        />
+      }
+    />
+  );
+}
+
+function CoordinatorTeamsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("coordinator-teams-beta")}
+      settingKeys={["coordinatorTeamsEnabled"]}
+      description={gt(
+        "Delegate each assigned worker role to its own provider and model, and continue on a fallback provider at a usage limit. Set up a team with Team in a thread's header. While off, assigned teams are ignored.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["coordinatorTeamsEnabled"]}
+          checked={settings.coordinatorTeamsEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ coordinatorTeamsEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Coordinator teams")}
         />
       }
     />

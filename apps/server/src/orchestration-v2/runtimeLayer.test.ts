@@ -354,26 +354,28 @@ const layerProjectionReplayTest = ProjectionReplay.layer.pipe(
   ),
 );
 
-const layerTest = Layer.mergeAll(
-  RuntimeLayer.layer,
-  layerProjectionReplayTest,
-  RuntimeLayer.layerEventSink,
-  ProjectStore.layer,
-  ProjectionStore.layer,
-  EffectOutbox.layer,
-  ThreadCommandExecutor.layer,
-).pipe(
-  Layer.provide(McpSessionRegistryTestkit.layer),
-  Layer.provide(McpProviderSessions.layer),
-  Layer.provide(SqlitePersistence.layerMemory),
-  Layer.provide(layerCheckpointStoreTest),
-  Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
-  Layer.provide(layerTestProviderInstanceRegistry),
-  Layer.provide(layerGitWorkflowTest),
-  Layer.provide(layerProjectServiceTest),
-  Layer.provide(layerPlatformTest),
-);
+const testLayers = (settings: Parameters<typeof ServerSettings.layerTest>[0] = {}) =>
+  Layer.mergeAll(
+    RuntimeLayer.layer,
+    layerProjectionReplayTest,
+    RuntimeLayer.layerEventSink,
+    ProjectStore.layer,
+    ProjectionStore.layer,
+    EffectOutbox.layer,
+    ThreadCommandExecutor.layer,
+  ).pipe(
+    Layer.provide(McpSessionRegistryTestkit.layer),
+    Layer.provide(McpProviderSessions.layer),
+    Layer.provide(SqlitePersistence.layerMemory),
+    Layer.provide(layerCheckpointStoreTest),
+    Layer.provide(layerServerConfig),
+    Layer.provide(ServerSettings.layerTest(settings)),
+    Layer.provide(layerTestProviderInstanceRegistry),
+    Layer.provide(layerGitWorkflowTest),
+    Layer.provide(layerProjectServiceTest),
+    Layer.provide(layerPlatformTest),
+  );
+const layerTest = testLayers();
 
 const layerLegacyImportTest = Layer.merge(RuntimeLayer.layer, layerProjectionReplayTest).pipe(
   Layer.provide(McpSessionRegistryTestkit.layer),
@@ -13831,152 +13833,201 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
   );
 });
 
-it.layer(layerTest)("usage-limit recovery", (it) => {
-  it.effect.each(["coordinator", "worker", "ordinary failure"] as const)(
-    "handles designated fallback on %s",
-    (scenario) =>
-      Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const sink = yield* EventSink.EventSinkV2;
-        const projections = yield* ProjectionStore.ProjectionStoreV2;
-        const parentId = ThreadId.make("fallback-parent-" + scenario);
-        const projectId = ProjectId.make("fallback-project-" + scenario);
-        const now = yield* DateTime.now;
-        const primary = { instanceId: claudeInstanceId, model: "claude-test" };
-        const fallback = {
-          providerInstanceId: modelSelection.instanceId,
-          model: modelSelection.model,
-        };
-        yield* seedProject({
-          projectId,
-          title: "Fallback project",
-          workspaceRoot: process.cwd(),
-          defaultModelSelection: modelSelection,
-          createdAt: DateTime.formatIso(now),
+type FallbackTarget = "coordinator" | "worker" | "ordinary failure";
+
+/** `beta` is the coordinator teams setting; off, a designated fallback is left alone. */
+const designatedFallback = (target: FallbackTarget, beta: boolean) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const worker = target === "worker";
+    const parentId = ThreadId.make(`fallback-parent:${target}:${beta}`);
+    const projectId = ProjectId.make(`fallback-project:${target}:${beta}`);
+    const now = yield* DateTime.now;
+    const primary = { instanceId: claudeInstanceId, model: "claude-test" };
+    const fallback = {
+      providerInstanceId: modelSelection.instanceId,
+      model: modelSelection.model,
+    };
+    yield* seedProject({
+      projectId,
+      title: "Fallback project",
+      workspaceRoot: process.cwd(),
+      defaultModelSelection: modelSelection,
+      createdAt: DateTime.formatIso(now),
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create:" + parentId),
+      threadId: parentId,
+      projectId,
+      title: "Fallback team",
+      modelSelection: primary,
+      coordinatorTeam: { workers: [], fallback },
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: process.cwd(),
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("first:" + parentId),
+      threadId: parentId,
+      messageId: MessageId.make("brief:" + parentId),
+      text: "Review the current workspace.",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const parent = yield* orchestrator.getThreadProjection(parentId);
+    const parentRun = parent.runs[0]!;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("delegate:" + parentId),
+      parentThreadId: parentId,
+      parentRunId: parentRun.id,
+      parentNodeId: parentRun.rootNodeId!,
+      task: "Review changes",
+      modelSelection: primary,
+      workerFallback: fallback,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const linked = (yield* orchestrator.getThreadProjection(parentId)).subagents[0]!;
+    const threadId = worker ? linked.childThreadId! : parentId;
+    const original = yield* orchestrator.getThreadProjection(threadId);
+    const fail = (run: OrchestrationV2Run, usage: boolean) =>
+      sink.write({
+        events: [
+          {
+            id: EventId.make("error:" + run.id),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("error:" + run.id),
+              type: "error",
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 10 + run.ordinal,
+              status: "failed",
+              title: "Provider failure",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              failure: {
+                class: usage ? "usage_limit" : "provider_error",
+                message: usage ? "Usage limit reached" : "Connection failed",
+                code: null,
+                retryable: null,
+                resetAt: worker ? null : DateTime.formatIso(DateTime.add(now, { minutes: 1 })),
+              },
+            },
+          },
+          {
+            id: EventId.make("failed:" + run.id),
+            type: "run.updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...run, status: "failed", completedAt: now },
+          },
+        ],
+      });
+    yield* fail(original.runs[0]!, target !== "ordinary failure");
+    // Startup recovery and the live event can race to claim the same failed run.
+    yield* orchestrator.recoverDelegatedTasks;
+    const after = yield* orchestrator.getThreadProjection(threadId);
+    if (!beta) {
+      // Off, nothing starts the fallback and nothing waits for it.
+      assert.lengthOf(after.runs, 1);
+      const candidates = (usageFallback: boolean) =>
+        projections.getLimitRecoveryCandidates({
+          now,
+          autoResume: true,
+          snooze: true,
+          usageFallback,
         });
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          commandId: CommandId.make("create:" + parentId),
-          threadId: parentId,
-          projectId,
-          title: "Fallback team",
-          modelSelection: primary,
-          coordinatorTeam: { workers: [], fallback },
-          runtimeMode: "approval-required",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: process.cwd(),
-          createdBy: "user",
-          creationSource: "web",
-        });
-        yield* orchestrator.dispatch({
+      // A worker's failure carries no reset time, so ordinary recovery cannot take it back either.
+      assert.equal(
+        (yield* candidates(false)).some((thread) => thread.id === threadId),
+        !worker,
+      );
+      assert.isFalse((yield* candidates(true)).some((thread) => thread.id === threadId));
+      const refused = yield* orchestrator
+        .dispatch({
           type: "message.dispatch",
-          commandId: CommandId.make("first:" + parentId),
-          threadId: parentId,
-          messageId: MessageId.make("brief:" + parentId),
-          text: "Review the current workspace.",
+          commandId: CommandId.make("fallback-off:" + parentId),
+          messageId: MessageId.make("fallback-off:" + parentId),
+          threadId,
+          usageFallbackOfRunId: after.runs[0]!.id,
+          modelSelection: {
+            instanceId: fallback.providerInstanceId,
+            model: fallback.model,
+          },
+          text: "Continue.",
           attachments: [],
           dispatchMode: { type: "start_immediately" },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        const parent = yield* orchestrator.getThreadProjection(parentId);
-        const parentRun = parent.runs[0]!;
-        yield* orchestrator.dispatch({
-          type: "delegated_task.request",
-          commandId: CommandId.make("delegate:" + parentId),
-          parentThreadId: parentId,
-          parentRunId: parentRun.id,
-          parentNodeId: parentRun.rootNodeId!,
-          task: "Review changes",
-          modelSelection: primary,
-          workerFallback: fallback,
-          runtimeMode: "approval-required",
-          interactionMode: "default",
           createdBy: "agent",
-          creationSource: "mcp",
-        });
-        const linked = (yield* orchestrator.getThreadProjection(parentId)).subagents[0]!;
-        const threadId = scenario === "worker" ? linked.childThreadId! : parentId;
-        const original = yield* orchestrator.getThreadProjection(threadId);
-        const fail = (run: OrchestrationV2Run, usage: boolean) =>
-          sink.write({
-            events: [
-              {
-                id: EventId.make("error:" + run.id),
-                type: "turn-item.updated",
-                threadId,
-                occurredAt: now,
-                payload: {
-                  id: TurnItemId.make("error:" + run.id),
-                  type: "error",
-                  threadId,
-                  runId: run.id,
-                  nodeId: run.rootNodeId,
-                  providerThreadId: null,
-                  providerTurnId: null,
-                  nativeItemRef: null,
-                  parentItemId: null,
-                  ordinal: 10 + run.ordinal,
-                  status: "failed",
-                  title: "Provider failure",
-                  startedAt: now,
-                  completedAt: now,
-                  updatedAt: now,
-                  failure: {
-                    class: usage ? "usage_limit" : "provider_error",
-                    message: usage ? "Usage limit reached" : "Connection failed",
-                    code: null,
-                    retryable: null,
-                    resetAt:
-                      scenario === "worker"
-                        ? null
-                        : DateTime.formatIso(DateTime.add(now, { minutes: 1 })),
-                  },
-                },
-              },
-              {
-                id: EventId.make("failed:" + run.id),
-                type: "run.updated",
-                threadId,
-                occurredAt: now,
-                payload: { ...run, status: "failed", completedAt: now },
-              },
-            ],
-          });
-        yield* fail(original.runs[0]!, scenario !== "ordinary failure");
-        // Startup recovery and the live event can race to claim the same failed run.
-        yield* orchestrator.recoverDelegatedTasks;
-        const after = yield* orchestrator.getThreadProjection(threadId);
-        if (scenario === "ordinary failure") {
-          assert.lengthOf(after.runs, 1);
-          return;
-        }
-        assert.lengthOf(after.runs, 2);
-        const next = after.runs[1]!;
-        assert.equal(after.thread.providerInstanceId, fallback.providerInstanceId);
-        assert.equal(next.usageFallbackOfRunId, original.runs[0]!.id);
-        assert.deepEqual(next.modelSelection, {
-          instanceId: fallback.providerInstanceId,
-          model: fallback.model,
-        });
-        assert.equal(after.thread.worktreePath, original.thread.worktreePath);
-        assert.equal(after.thread.runtimeMode, "approval-required");
-        if (scenario === "coordinator")
-          assert.include(after.messages.at(-1)!.text, linked.childThreadId!);
-        if (scenario === "worker")
-          assert.isNull((yield* orchestrator.getThreadProjection(parentId)).subagents[0]!.result);
-        yield* fail(next, true);
-        yield* orchestrator.recoverDelegatedTasks;
-        assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 2);
-        assert.isFalse(
-          (yield* projections.getLimitRecoveryCandidates({
-            now,
-            autoResume: true,
-            snooze: true,
-          })).some((thread) => thread.id === threadId),
-        );
-      }),
+          creationSource: "server",
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(refused, Orchestrator.OrchestratorDispatchError);
+      assert.equal(refused.cause, "This usage-limit fallback is no longer eligible.");
+      return;
+    }
+    if (target === "ordinary failure") {
+      assert.lengthOf(after.runs, 1);
+      return;
+    }
+    assert.lengthOf(after.runs, 2);
+    const next = after.runs[1]!;
+    assert.equal(after.thread.providerInstanceId, fallback.providerInstanceId);
+    assert.equal(next.usageFallbackOfRunId, original.runs[0]!.id);
+    assert.deepEqual(next.modelSelection, {
+      instanceId: fallback.providerInstanceId,
+      model: fallback.model,
+    });
+    assert.equal(after.thread.worktreePath, original.thread.worktreePath);
+    assert.equal(after.thread.runtimeMode, "approval-required");
+    if (target === "coordinator")
+      assert.include(after.messages.at(-1)!.text, linked.childThreadId!);
+    if (worker)
+      assert.isNull((yield* orchestrator.getThreadProjection(parentId)).subagents[0]!.result);
+    yield* fail(next, true);
+    yield* orchestrator.recoverDelegatedTasks;
+    assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 2);
+    assert.isFalse(
+      (yield* projections.getLimitRecoveryCandidates({
+        now,
+        autoResume: true,
+        snooze: true,
+        usageFallback: true,
+      })).some((thread) => thread.id === threadId),
+    );
+  });
+
+it.layer(testLayers({ coordinatorTeamsEnabled: true }))("designated usage-limit fallback", (it) => {
+  it.effect.each(["coordinator", "worker", "ordinary failure"] as const)(
+    "handles designated fallback on %s",
+    (target) => designatedFallback(target, true),
+  );
+});
+
+it.layer(layerTest)("usage-limit recovery", (it) => {
+  it.effect.each(["coordinator", "worker"] as const)(
+    "leaves a designated fallback alone with the beta off: %s",
+    (target) => designatedFallback(target, false),
   );
   it.effect.each(["interrupted", "usage_limit"] as const)(
     "manually resumes an %s run ahead of its queued message only once",

@@ -3159,7 +3159,13 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
-  const selectedTeam = isServerThread ? serverThread.coordinatorTeam : draftThread?.coordinatorTeam;
+  // Older servers decode the missing setting as false.
+  const coordinatorTeamsEnabled = serverConfig?.settings.coordinatorTeamsEnabled === true;
+  const selectedTeam = coordinatorTeamsEnabled
+    ? isServerThread
+      ? serverThread.coordinatorTeam
+      : draftThread?.coordinatorTeam
+    : undefined;
   const { onSend, captureDetachedSend } = useComposerSend({
     coordinatorTeam: selectedTeam,
     environmentId,
@@ -3627,7 +3633,7 @@ export default function ChatView(props: ChatViewProps) {
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
-            {canOperateThread && !isProviderSubagent && (
+            {coordinatorTeamsEnabled && canOperateThread && !isProviderSubagent && (
               <CoordinatorTeamPicker
                 key={routeThreadKey}
                 team={selectedTeam}

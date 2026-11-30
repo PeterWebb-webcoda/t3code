@@ -2634,7 +2634,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
   );
 
-  it.effect.each(["explicit target", "team role"] as const)(
+  it.effect.each(["explicit target", "team role", "team role with the beta off"] as const)(
     "delegates to a workspace model by %s",
     (routing) =>
       Effect.gen(function* () {
@@ -2644,6 +2644,22 @@ describe("OrchestratorMcpService provider resolution", () => {
         const machineModels = [
           { slug: "opencode/big-pickle", name: "Big Pickle", isCustom: false, capabilities: null },
         ];
+        const codex = {
+          ...providerSnapshot({
+            instanceId: codexInstanceId,
+            driver: ProviderDriverKind.make("codex"),
+            model: "gpt-5.4",
+          }),
+          workspaceSnapshots: [
+            {
+              cwd: workspaceRoot,
+              checkedAt: "2026-09-13T00:00:00.000Z",
+              slashCommands: [],
+              skills: [],
+              models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
+            },
+          ],
+        };
         const opencode: ServerProvider = {
           ...providerSnapshot({
             instanceId: opencodeInstanceId,
@@ -2690,7 +2706,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                       ...parent,
                       thread: {
                         ...parent.thread,
-                        ...(routing === "team role" && { coordinatorTeam: team }),
+                        ...(routing !== "explicit target" && { coordinatorTeam: team }),
                       },
                       subagents: parentProjection(commands.length > 0 ? [task] : []).subagents,
                     }
@@ -2705,13 +2721,13 @@ describe("OrchestratorMcpService provider resolution", () => {
                 } as never;
               }),
           }),
-          ServerSettings.layerTest(),
+          ServerSettings.layerTest({ coordinatorTeamsEnabled: routing === "team role" }),
           Layer.mock(ProviderRegistry.ProviderRegistry)({
-            getProviders: Effect.succeed([opencode]),
-            refreshInstance: () => Effect.succeed([opencode]),
-            refreshWorkspaceSnapshot: () => Effect.succeed([opencode]),
+            getProviders: Effect.succeed([opencode, codex]),
+            refreshInstance: () => Effect.succeed([opencode, codex]),
+            refreshWorkspaceSnapshot: () => Effect.succeed([opencode, codex]),
           }),
-          adapterRegistryLayer([opencodeInstanceId]),
+          adapterRegistryLayer([opencodeInstanceId, codexInstanceId]),
           Layer.mock(ProjectService.ProjectService)({
             getById: () => Effect.succeedSome({ id: projectId, workspaceRoot } as never),
           }),
@@ -2736,19 +2752,26 @@ describe("OrchestratorMcpService provider resolution", () => {
             assert.equal(refused.code, "invalid_request");
             assert.deepEqual(commands, []);
           }
+          // Off, the stored team routes nothing: a role it leaves unassigned is accepted rather than
+          // refused, and stays on the coordinator's provider with no fallback of its own.
+          const inherited = routing === "team role with the beta off";
+          if (inherited) assert.isUndefined(capabilities.coordinatorTeam);
           const result = yield* service.delegateTask(scope, {
             task: "Review the change.",
             ...(routing === "explicit target"
               ? { target: { providerInstanceId: opencodeInstanceId, model } }
-              : { role: "review" as const }),
+              : { role: inherited ? ("implementation" as const) : ("review" as const) }),
             mode: "async",
             clientRequestId: "folder-scoped-model",
           });
-          assert.equal(result.model, model);
-          assert.deepEqual((commands[0] as { modelSelection: unknown }).modelSelection, {
-            instanceId: opencodeInstanceId,
-            model,
-          });
+          if (!inherited) assert.equal(result.model, model);
+          assert.deepEqual(
+            (commands[0] as { modelSelection: unknown }).modelSelection,
+            inherited
+              ? { instanceId: codexInstanceId, model: "gpt-5.4" }
+              : { instanceId: opencodeInstanceId, model },
+          );
+          assert.isUndefined((commands[0] as { workerFallback?: unknown }).workerFallback);
         }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
       }),
   );

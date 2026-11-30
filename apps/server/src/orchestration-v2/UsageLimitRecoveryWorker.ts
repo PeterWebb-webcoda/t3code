@@ -110,6 +110,7 @@ const makeSweep = Effect.gen(function* () {
       now,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
+      usageFallback: preferences.coordinatorTeamsEnabled,
     });
     let acted = false;
     for (const thread of candidates) {

@@ -28,6 +28,7 @@ import {
   ProjectId,
   EnvironmentId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  type CoordinatorTeam,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
@@ -104,11 +105,14 @@ const normalize = (target: string) => {
   }
   return `/${parts.join("/")}`;
 };
-const layerWorktreeLocation = (worktreesDir = managedWorktreesDir) =>
+const layerWorktreeLocation = (
+  worktreesDir = managedWorktreesDir,
+  settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
+) =>
   Layer.mergeAll(
     Path.layer,
     Layer.mock(ServerConfig.ServerConfig)({ worktreesDir } as ServerConfig.ServerConfig["Service"]),
-    ServerSettings.layerTest(),
+    ServerSettings.layerTest(settings),
   );
 
 function startWithMissingWorktree(
@@ -476,6 +480,8 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly text: string;
+  readonly coordinatorTeam?: CoordinatorTeam;
+  readonly coordinatorTeamsEnabled?: boolean;
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -608,6 +614,7 @@ function makeLocalCommandHarness(input: {
       branch: input.worktreePath === undefined ? null : "feature/restore",
       worktreePath: input.worktreePath ?? null,
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      ...(input.coordinatorTeam && { coordinatorTeam: input.coordinatorTeam }),
     } as OrchestrationV2ThreadProjection["thread"],
     runs: [
       ...(input.previousNativeSession
@@ -1389,7 +1396,12 @@ function makeLocalCommandHarness(input: {
               };
             }),
         }),
-        layerWorktreeLocation(input.worktreesDir),
+        layerWorktreeLocation(
+          input.worktreesDir,
+          input.coordinatorTeamsEnabled === undefined
+            ? {}
+            : { coordinatorTeamsEnabled: input.coordinatorTeamsEnabled },
+        ),
         layerNoTaskFolders,
         input.fileSystem === undefined
           ? FileSystem.layerNoop({ exists: () => Effect.succeed(true) })
@@ -2482,6 +2494,31 @@ effectIt.effect("sends new steering text when restarting a manual continuation",
     expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe("New steering instruction");
     expect(harness.startRootRun.mock.calls[0]?.[0].resume).toBe(false);
   }),
+);
+
+effectIt.effect.each([true, false])(
+  "names an assigned team in the turn only while the beta is on: %s",
+  (enabled) =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Review the change",
+        previousTurn: { runStatus: "completed", turnStatus: "completed" },
+        coordinatorTeam: {
+          workers: [
+            {
+              role: "review",
+              providerInstanceId: ProviderInstanceId.make("reviewer"),
+              model: "review-model",
+            },
+          ],
+        },
+        coordinatorTeamsEnabled: enabled,
+      });
+      yield* harness.start;
+      expect(
+        harness.startRootRun.mock.calls[0]?.[0].message.text.includes("You coordinate this team"),
+      ).toBe(enabled);
+    }),
 );
 
 effectIt.effect("refuses unsupported resume instead of manufacturing a user prompt", () =>

@@ -198,14 +198,10 @@ export function CoordinatorTeamPicker({
               onClick={async () => {
                 if (!draft) return;
                 setSaving(true);
-                try {
-                  if (await save(draft)) setDraft(null);
-                  else setFailed(true);
-                } catch {
-                  setFailed(true);
-                } finally {
-                  setSaving(false);
-                }
+                const saved = await save(draft).catch(() => false);
+                setSaving(false);
+                if (saved) setDraft(null);
+                else setFailed(true);
               }}
             >
               <T>Save team</T>

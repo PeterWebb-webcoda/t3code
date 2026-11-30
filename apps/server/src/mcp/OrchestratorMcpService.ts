@@ -2881,7 +2881,8 @@ const make = Effect.gen(function* () {
       const inherited = parent?.thread.modelSelection;
       const searchTerms = input.search?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       return {
-        ...(parent?.thread.coordinatorTeam && { coordinatorTeam: parent.thread.coordinatorTeam }),
+        ...(settings.coordinatorTeamsEnabled &&
+          parent?.thread.coordinatorTeam && { coordinatorTeam: parent.thread.coordinatorTeam }),
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
         inheritedModel: inherited?.model ?? null,
@@ -2966,7 +2967,12 @@ const make = Effect.gen(function* () {
         input.target === undefined
           ? undefined
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
-      const workers = parent.thread.coordinatorTeam?.workers;
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+      );
+      const workers = settings.coordinatorTeamsEnabled
+        ? parent.thread.coordinatorTeam?.workers
+        : undefined;
       const worker = workers?.find((member) => member.role === input.role);
       if (workers?.length) {
         if (!worker || environmentId !== undefined) {

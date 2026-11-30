@@ -5163,8 +5163,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             -- While a designated fallback is in use, such a thread waits for that instead of this.
             AND (json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
               OR NOT ${booleanInt(options.usageFallback === true)} OR (
-              json_extract(t.payload_json, '$.workerFallback') IS NULL AND
-              json_extract(t.payload_json, '$.coordinatorTeam.fallback') IS NULL AND
+              NULLIF(COALESCE(
+                json_extract(t.payload_json, '$.workerFallback.providerInstanceId'),
+                json_extract(t.payload_json, '$.coordinatorTeam.fallback.providerInstanceId')
+              ), r.provider_instance_id) IS NULL AND
               json_extract(r.payload_json, '$.usageFallbackOfRunId') IS NULL))
             AND json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
             AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))

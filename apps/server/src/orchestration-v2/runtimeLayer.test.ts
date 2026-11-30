@@ -14003,7 +14003,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
   );
 });
 
-type FallbackTarget = "coordinator" | "worker" | "ordinary failure";
+type FallbackTarget = "coordinator" | "worker" | "ordinary failure" | "current provider";
 
 /** `beta` is the coordinator teams setting; off, a designated fallback is left alone. */
 const designatedFallback = (target: FallbackTarget, beta: boolean) =>
@@ -14017,8 +14017,9 @@ const designatedFallback = (target: FallbackTarget, beta: boolean) =>
     const now = yield* DateTime.now;
     const primary = { instanceId: claudeInstanceId, model: "claude-test" };
     const fallback = {
-      providerInstanceId: modelSelection.instanceId,
-      model: modelSelection.model,
+      providerInstanceId:
+        target === "current provider" ? primary.instanceId : modelSelection.instanceId,
+      model: target === "current provider" ? primary.model : modelSelection.model,
     };
     yield* seedProject({
       projectId,
@@ -14156,6 +14157,18 @@ const designatedFallback = (target: FallbackTarget, beta: boolean) =>
       assert.equal(refused.cause, "This usage-limit fallback is no longer eligible.");
       return;
     }
+    if (target === "current provider") {
+      assert.lengthOf(after.runs, 1);
+      assert.isTrue(
+        (yield* projections.getLimitRecoveryCandidates({
+          now,
+          autoResume: true,
+          snooze: true,
+          usageFallback: true,
+        })).some((thread) => thread.id === threadId),
+      );
+      return;
+    }
     if (target === "ordinary failure") {
       assert.lengthOf(after.runs, 1);
       return;
@@ -14188,7 +14201,7 @@ const designatedFallback = (target: FallbackTarget, beta: boolean) =>
   });
 
 it.layer(testLayers({ coordinatorTeamsEnabled: true }))("designated usage-limit fallback", (it) => {
-  it.effect.each(["coordinator", "worker", "ordinary failure"] as const)(
+  it.effect.each(["coordinator", "worker", "ordinary failure", "current provider"] as const)(
     "handles designated fallback on %s",
     (target) => designatedFallback(target, true),
   );
